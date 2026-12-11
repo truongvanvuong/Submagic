@@ -533,6 +533,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   {showApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
+              <p className="mt-1 text-[11px] text-base-content/65">
+                Có thể để trống nếu đã cấu hình key trong Colab Secrets hoặc file .env của máy chủ.
+              </p>
             </div>
           </div>
         )}

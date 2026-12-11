@@ -28,6 +28,27 @@ _PATH_COLUMNS = {
 }
 
 
+def configure_gemini_secret(environment: dict[str, str], userdata) -> str:
+    """Read one Colab Secret into the child env; return only a non-secret status.
+
+    O(k) time/space to trim a key of length k (linear scan); a dict keeps the
+    subprocess environment independent of the notebook's global os.environ.
+    Existing environment/.env/web-key fallbacks remain available without Secrets.
+    """
+    try:
+        value = (userdata.get("GEMINI_API_KEY") or "").strip()
+    except userdata.SecretNotFoundError:
+        return "missing"
+    except userdata.NotebookAccessError:
+        return "denied"
+    except userdata.TimeoutException:
+        return "timeout"
+    if not value:
+        return "empty"
+    environment["GEMINI_API_KEY"] = value
+    return "configured"
+
+
 def cuda_library_path(site_packages: Path, inherited: str = "") -> str:
     """O(n) scan + Set dedup; prefer the backend venv's CUDA 12/cuDNN over system copies.
 

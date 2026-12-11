@@ -47,6 +47,23 @@ npm run test:video
 
 Có thể đặt `SUBMAGIC_TEST_VIDEO` thành đường dẫn video mẫu H.264 MP4 dài 12 giây, kích thước 640×360 để bỏ qua bước tạo fixture bằng FFmpeg. `PLAYWRIGHT_BROWSER_PATH` cho phép dùng Chromium/Edge có sẵn. Các bài kiểm thử chặn đường tải video từ máy chủ, kiểm tra phát từ tệp gốc, mở lại dự án, giữ vị trí tua, từ chối tệp sai dung lượng và giải phóng object URL cũ.
 
+## Nhớ Gemini API key qua các lần chạy
+
+Key nhập trong giao diện hiện được lưu trong localStorage của trình duyệt theo tên miền. Mỗi phiên tunnel Colab thường có tên miền mới, nên ô key trên link mới sẽ trống dù dữ liệu ở link cũ vẫn còn. [Phạm vi localStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage)
+
+Thiết lập một lần trên Colab:
+
+1. Mở notebook mới và chọn **🔑 Secrets** ở thanh bên trái.
+2. Thêm Secret có tên chính xác **`GEMINI_API_KEY`**, điền Gemini API key của bạn.
+3. Bật **Notebook access** cho Secret này.
+4. Chạy **Bước 1**. Khi thấy `Đã nạp Gemini API key từ Colab Secrets`, có thể để trống ô key trong ứng dụng web.
+
+Notebook đọc Secret bằng `google.colab.userdata.get`, theo [hướng dẫn của Google](https://colab.research.google.com/github/google/generative-ai-docs/blob/main/site/en/gemini-api/docs/get-started/rest.ipynb). Key được truyền vào môi trường backend mỗi lần khởi động; không ghi vào mã notebook, Git hoặc bản sao lưu dữ liệu. Nếu mở một bản notebook khác, cần kiểm tra lại quyền **Notebook access** cho bản đó.
+
+Key nhập trực tiếp trên web được ưu tiên cho yêu cầu đó; nếu ô trống, backend dùng key từ Colab Secrets/biến môi trường, sau đó đến `backend/.env` đã khôi phục từ Drive. Khi Secret thiếu, trống, chưa cấp quyền hoặc hết thời gian đọc, notebook báo hướng xử lý và vẫn cho phép dùng Whisper/OCR local. Đổi Secret rồi chạy lại Bước 1 để backend nhận key mới.
+
+Mã local vẫn dùng key nhập trên web hoặc `GEMINI_API_KEY`/`backend/.env` như trước. Lưu key trên web không tự tạo Colab Secret; cần thiết lập trong thanh **🔑 Secrets** một lần.
+
 ## Whisper/STT trên T4
 
 Notebook pin Faster-Whisper `1.2.1`, CTranslate2 `4.8.4` và cài cuBLAS CUDA 12, cuDNN 9. `LD_LIBRARY_PATH` được thiết lập trong môi trường **trước khi khởi động Python backend**, bao gồm cả thư viện con cuDNN mà Whisper nạp khi suy luận. Bước 1 kiểm tra thư viện và khả năng FP16 của CTranslate2 trước khi mở server.
