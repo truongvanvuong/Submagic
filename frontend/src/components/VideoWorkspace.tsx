@@ -33,6 +33,9 @@ export interface VideoWorkspaceProps {
   project: ProjectDetail | null;
   roiConfig: ROIConfig;
   currentTime: number;
+  previewUrl?: string;
+  previewName?: string;
+  onPreviewFileChange?: (file: File | null) => void;
   segments?: SubtitleSegment[];
   onTimeUpdate: (time: number) => void;
   onROIChange: (newRoiConfig: ROIConfig) => void;
@@ -100,6 +103,9 @@ export const VideoWorkspace: React.FC<VideoWorkspaceProps> = ({
   project,
   roiConfig,
   currentTime,
+  previewUrl,
+  previewName,
+  onPreviewFileChange,
   segments = [],
   onTimeUpdate,
   onROIChange,
@@ -163,9 +169,14 @@ export const VideoWorkspace: React.FC<VideoWorkspaceProps> = ({
   const [isDrawingMaskMode, setIsDrawingMaskMode] = useState<boolean>(false);
   const [selectedMaskIndex, setSelectedMaskIndex] = useState<number | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const previewFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingPlaybackRef = useRef<{ projectId: string; time: number; playing: boolean } | null>(null);
 
   useEffect(() => {
     setVideoError(null);
+    setIsBuffering(false);
+    pendingPlaybackRef.current = null;
   }, [project?.id]);
 
   // Letterboxed video placement within container
@@ -246,9 +257,35 @@ export const VideoWorkspace: React.FC<VideoWorkspaceProps> = ({
     setDuration(dur);
     if (onDurationChange) onDurationChange(dur);
     updateRenderRect();
+    const pending = pendingPlaybackRef.current;
+    pendingPlaybackRef.current = null;
+    if (pending && pending.projectId === project?.id) {
+      const time = Math.max(0, Math.min(pending.time, dur));
+      video.currentTime = time;
+      lastReportedTimeRef.current = time;
+      onTimeUpdate(time);
+      if (pending.playing) video.play().catch(console.error);
+    }
   };
 
   const lastReportedTimeRef = useRef<number>(0);
+
+  const changePreviewFile = (file: File | null) => {
+    if (!project || !onPreviewFileChange) return;
+    const expectedSize = project.video_metadata?.file_size_bytes;
+    if (file && expectedSize && file.size !== expectedSize) {
+      setVideoError('Tệp này khác dung lượng video của dự án. Hãy chọn đúng video gốc đã tải lên.');
+      return;
+    }
+    const video = videoElementRef.current;
+    pendingPlaybackRef.current = {
+      projectId: project.id,
+      time: video?.currentTime || 0,
+      playing: !!video && !video.paused && !video.ended,
+    };
+    setVideoError(null);
+    onPreviewFileChange(file);
+  };
 
   const handleTimeUpdate = useCallback(() => {
     const video = videoElementRef.current;
@@ -748,7 +785,7 @@ export const VideoWorkspace: React.FC<VideoWorkspaceProps> = ({
     };
   };
 
-  const videoStreamUrl = project?.id ? getVideoStreamUrl(project.id) : '';
+  const videoStreamUrl = project?.id ? (previewUrl || getVideoStreamUrl(project.id)) : '';
 
   return (
     <div
@@ -853,17 +890,20 @@ export const VideoWorkspace: React.FC<VideoWorkspaceProps> = ({
               ref={videoElementRef}
               src={videoStreamUrl}
               playsInline
-              preload="metadata"
+              preload="auto"
               crossOrigin="anonymous"
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={() => {
                 setVideoError(null);
                 handleLoadedMetadata();
               }}
-              onCanPlay={() => setVideoError(null)}
+              onCanPlay={() => { setVideoError(null); setIsBuffering(false); }}
+              onWaiting={() => setIsBuffering(true)}
+              onStalled={() => { if (!videoElementRef.current?.paused) setIsBuffering(true); }}
+              onPlaying={() => setIsBuffering(false)}
               onError={handleVideoError}
               onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
+              onPause={() => { setIsPlaying(false); setIsBuffering(false); }}
               onEnded={() => setIsPlaying(false)}
               className="w-full h-full object-contain pointer-events-auto"
             />
@@ -957,6 +997,40 @@ export const VideoWorkspace: React.FC<VideoWorkspaceProps> = ({
 
       {/* Bottom Video Playback Controls Bar */}
       <div className="flex flex-col px-3.5 py-2.5 bg-base-300/60 border-t border-base-content/15 gap-2">
+        {project && onPreviewFileChange && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-base-content/65">
+            <span className="truncate max-w-[280px]" title={previewName} role="status">
+              {isBuffering ? 'Đang tải video…' : previewUrl ? `Đang xem từ máy: ${previewName || 'video gốc'}` : 'Đang xem video từ máy chủ'}
+            </span>
+            <div className="flex items-center gap-2">
+              <input
+                ref={previewFileInputRef}
+                type="file"
+                accept="video/*,.mkv,.avi,.mov,.webm"
+                aria-label="Chọn video gốc trên máy để xem"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) changePreviewFile(file);
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => previewFileInputRef.current?.click()}
+                title="Chọn đúng video đã tải lên để xem trực tiếp từ máy"
+                className="btn btn-ghost btn-xs text-primary"
+              >
+                Chọn video gốc trên máy
+              </button>
+              {previewUrl && (
+                <button type="button" onClick={() => changePreviewFile(null)} className="btn btn-ghost btn-xs">
+                  Xem từ máy chủ
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {/* Timeline Scrubber */}
         <div className="flex items-center gap-2.5">
           <span className="text-[11px] font-mono tabular-nums font-medium text-primary min-w-[50px] tracking-tight">

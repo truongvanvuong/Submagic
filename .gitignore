@@ -129,6 +129,8 @@ scripts/__pycache__/
 htmlcov/
 .tox/
 .nox/
+frontend/test-results/
+frontend/playwright-report/
 
 # --------------------------------------------------------
 # 7. Tài liệu nhị phân dung lượng lớn

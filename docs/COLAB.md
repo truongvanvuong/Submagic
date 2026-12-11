@@ -28,6 +28,25 @@ Không thay đổi FPS mặc định trên giao diện, crop đầu vào, mô h�
 
 Chạy local vẫn dùng cấu hình CPU/GPU được phát hiện và giới hạn số luồng hiện có. `SUBMAGIC_REQUIRE_OCR_CUDA=1` chỉ được bật bởi notebook; local không cần GPU để khởi động. Nếu muốn hạ số luồng khi chạy local, có thể đặt `SUBMAGIC_OCR_THREADS=2` và `SUBMAGIC_FFMPEG_THREADS=2` trước khi khởi động. Việc này không đổi tham số chất lượng nhưng có thể tăng thời gian xử lý.
 
+## Xem video mượt khi đường truyền Colab chậm
+
+Ngay sau khi upload, trình phát dùng tệp gốc đã chọn trên máy. Video xem trước không cần tải ngược từ Colab qua tunnel. OCR/STT vẫn xử lý video đã upload trên Colab; không nén lại video hoặc thay đổi chất lượng đầu vào.
+
+Với dự án mở lại từ lịch sử hoặc sau khi tải lại trang, bấm **Chọn video gốc trên máy** dưới trình phát và chọn đúng tệp đã upload. Thao tác này chỉ đổi nguồn xem trước, không upload lại hay tạo dự án mới. Ứng dụng kiểm tra dung lượng tệp để phát hiện chọn nhầm và giữ vị trí/phát hoặc tạm dừng khi đổi nguồn. Chọn **Xem từ máy chủ** nếu muốn dùng lại bản trên Colab.
+
+Nếu vẫn xem từ máy chủ, dòng **Đang tải video…** cho biết trình phát đang chờ dữ liệu. Việc có GPU T4 không bảo đảm tốc độ truyền video qua tunnel về trình duyệt.
+
+Kiểm thử trình duyệt (yêu cầu Node.js 20 trở lên, FFmpeg và Chromium của Playwright):
+
+```bash
+cd frontend
+npm install
+npx playwright install chromium
+npm run test:video
+```
+
+Có thể đặt `SUBMAGIC_TEST_VIDEO` thành đường dẫn video mẫu H.264 MP4 dài 12 giây, kích thước 640×360 để bỏ qua bước tạo fixture bằng FFmpeg. `PLAYWRIGHT_BROWSER_PATH` cho phép dùng Chromium/Edge có sẵn. Các bài kiểm thử chặn đường tải video từ máy chủ, kiểm tra phát từ tệp gốc, mở lại dự án, giữ vị trí tua, từ chối tệp sai dung lượng và giải phóng object URL cũ.
+
 ## Sao lưu và xử lý lỗi
 
 Ổ `/content` bị xóa khi VM Colab kết thúc. Tự động sao lưu chạy định kỳ, không bảo đảm khoảng mất dữ liệu tối đa đúng 60 giây vì còn thời gian chép file và tình trạng kết nối Drive. Nếu Drive lỗi, notebook in `Drive backup FAILED`, giữ dữ liệu cục bộ và thử lại ở chu kỳ sau. Có thể chạy Bước 2 thủ công khi Drive hoạt động trở lại.

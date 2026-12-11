@@ -87,6 +87,11 @@ export const App: React.FC = () => {
   // Global Project & System State
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeProject, setActiveProject] = useState<ProjectDetail | null>(null);
+  const [localVideoPreview, setLocalVideoPreview] = useState<{
+    projectId: string;
+    url: string;
+    name: string;
+  } | null>(null);
   const [segments, setSegments] = useState<SubtitleSegment[]>([]);
   const [hardwareInfo, setHardwareInfo] = useState<HardwareInfo | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelCatalogResponse | null>(null);
@@ -98,6 +103,21 @@ export const App: React.FC = () => {
   // Playback & Video Sync State
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
+
+  // Keep one file-backed URL. Never download the just-uploaded video back through Colab.
+  useEffect(() => {
+    const url = localVideoPreview?.url;
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [localVideoPreview?.url]);
+
+  const handlePreviewFileChange = useCallback((file: File | null) => {
+    if (!activeProject) return;
+    setLocalVideoPreview(file ? {
+      projectId: activeProject.id,
+      url: URL.createObjectURL(file),
+      name: file.name,
+    } : null);
+  }, [activeProject?.id]);
 
   // ROI Configuration State
   const [roiConfig, setRoiConfig] = useState<ROIConfig>({
@@ -467,6 +487,7 @@ export const App: React.FC = () => {
       // Prepend to projects list so existing ones stay untouched
       setProjects((prev) => [created, ...prev]);
       setActiveProject(created);
+      setLocalVideoPreview({ projectId: created.id, url: URL.createObjectURL(file), name: file.name });
       setSegments(created.segments || []);
       if (created.roi_config) setRoiConfig(created.roi_config);
       setIsConfigOpen(true);
@@ -805,6 +826,7 @@ export const App: React.FC = () => {
   const handleDeleteProjectFromHistory = async (projectId: string) => {
     try {
       await deleteProject(projectId);
+      setLocalVideoPreview((prev) => prev?.projectId === projectId ? null : prev);
       setHistoryList((prev) => prev.filter((item) => item.project_id !== projectId));
       setProjects((prev) => prev.filter((p) => p.id !== projectId));
       if (activeProject?.id === projectId) {
@@ -844,6 +866,7 @@ export const App: React.FC = () => {
         const deletedSet = new Set(res.deleted);
 
         if (res.deleted.length > 0 || (res.not_found_count && res.not_found_count > 0)) {
+          setLocalVideoPreview((prev) => prev && (deletedSet.has(prev.projectId) || prev.projectId === pid) ? null : prev);
           deletedCount += res.deleted_count || res.deleted.length || 0;
           setHistoryList((prev) => prev.filter((item) => !deletedSet.has(item.project_id) && item.project_id !== pid));
           setProjects((prev) => prev.filter((p) => !deletedSet.has(p.id) && p.id !== pid));
@@ -1045,9 +1068,12 @@ export const App: React.FC = () => {
             project={activeProject}
             roiConfig={roiConfig}
             currentTime={currentTime}
+            previewUrl={localVideoPreview?.projectId === activeProject?.id ? localVideoPreview?.url : undefined}
+            previewName={localVideoPreview?.projectId === activeProject?.id ? localVideoPreview?.name : undefined}
+            onPreviewFileChange={handlePreviewFileChange}
             segments={segments}
-            onTimeUpdate={(t) => setCurrentTime(t)}
-            onDurationChange={(d) => setDuration(d)}
+            onTimeUpdate={setCurrentTime}
+            onDurationChange={setDuration}
             onROIChange={handleROIChange}
             onSeek={(t) => setCurrentTime(t)}
             onUploadClick={() => fileInputRef.current?.click()}
