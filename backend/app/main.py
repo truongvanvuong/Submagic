@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import asyncio
+import os
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,6 +18,11 @@ from app.routers import export, history_api, jobs, models_api, projects
 async def lifespan(app: FastAPI):
     ensure_directories()
     await db.init_db()
+    if os.environ.get("SUBMAGIC_REQUIRE_OCR_CUDA", "").lower() in ("1", "true", "yes"):
+        from app.services.ocr_engines import ocr_engine_cache
+
+        # Colab must verify real sessions before displaying a working GPU service.
+        await asyncio.to_thread(ocr_engine_cache.get_rapidocr)
     yield
 
 
@@ -48,7 +55,13 @@ app.include_router(history_api.router)
 
 @app.get("/api/health")
 async def health_check() -> dict:
-    return {"status": "ok", "version": settings.app_version}
+    from app.services.ocr_engines import ocr_engine_cache
+
+    return {
+        "status": "ok",
+        "version": settings.app_version,
+        "ocr_providers": ocr_engine_cache.get_rapidocr_providers(),
+    }
 
 
 # Serve pre-built frontend SPA if available for ultra-fast instant loading without Node/Vite

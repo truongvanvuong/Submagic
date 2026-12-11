@@ -946,6 +946,34 @@ def _resolve_ocr_cpu_threads() -> int:
     return max(2, min(4, logical // 2))
 
 
+def _preload_ocr_cuda_libraries() -> None:
+    """Load the CUDA/cuDNN wheels before ONNX creates sessions in a fresh Colab venv."""
+    try:
+        import onnxruntime as ort
+
+        if callable(getattr(ort, "preload_dlls", None)):
+            ort.preload_dlls(directory="")
+        else:
+            # Older ONNX releases can reuse the CUDA libraries loaded by PyTorch.
+            import torch  # noqa: F401
+    except Exception as exc:
+        logger.warning("Could not preload OCR CUDA libraries: %s", exc)
+
+
+def _rapidocr_session_providers(engine: Any) -> dict[str, list[str]]:
+    """Inspect actual sessions: detector uses .infer, classifier/recognizer use .session."""
+    providers: dict[str, list[str]] = {}
+    for name in ("text_det", "text_cls", "text_rec"):
+        module = getattr(engine, name, None)
+        wrapper = getattr(module, "infer", None)
+        if wrapper is None:
+            wrapper = getattr(module, "session", None)
+        session = getattr(wrapper, "session", wrapper)
+        if callable(getattr(session, "get_providers", None)):
+            providers[name] = list(session.get_providers())
+    return providers
+
+
 class OCREngineCache:
     """
     Lazy-loaded singleton cache for RapidOCR and VietOCR models with dynamic runtime parameter synchronization.
@@ -956,6 +984,10 @@ class OCREngineCache:
     def __init__(self) -> None:
         self._rapidocr: Any = None
         self._vietocr: Any = None
+
+    def get_rapidocr_providers(self) -> dict[str, list[str]]:
+        """Report providers without loading models (safe for health checks)."""
+        return _rapidocr_session_providers(self._rapidocr) if self._rapidocr is not None else {}
 
     def get_rapidocr(
         self,
@@ -984,9 +1016,10 @@ class OCREngineCache:
             "inter_op_num_threads": 1,
         }
         if hw.recommended_ocr_provider == "CUDAExecutionProvider":
-            init_kwargs["use_cuda"] = True
+            _preload_ocr_cuda_libraries()
+            init_kwargs.update(det_use_cuda=True, cls_use_cuda=True, rec_use_cuda=True)
         elif hw.recommended_ocr_provider == "DmlExecutionProvider":
-            init_kwargs["use_dml"] = True
+            init_kwargs.update(det_use_dml=True, cls_use_dml=True, rec_use_dml=True)
 
         # Prefer upgraded PP-OCRv5 recognizer (18,383-char dict covering full Traditional +
         # Simplified Chinese, English, Japanese) when present locally, falling back to bundled v4.
@@ -998,26 +1031,34 @@ class OCREngineCache:
 
         params: dict[str, Any] = {}
         if text_score is not None:
-            params["Global.text_score"] = float(text_score)
+            params["text_score"] = float(text_score)
         if box_thresh is not None:
-            params["Det.box_thresh"] = float(box_thresh)
+            params["det_box_thresh"] = float(box_thresh)
         if thresh is not None:
-            params["Det.thresh"] = float(thresh)
+            params["det_thresh"] = float(thresh)
         if unclip_ratio is not None:
-            params["Det.unclip_ratio"] = float(unclip_ratio)
+            params["det_unclip_ratio"] = float(unclip_ratio)
 
         logger.info(
-            "Initializing RapidOCR (ONNX provider=%s, params=%s)...",
+            "Initializing RapidOCR (requested provider=%s, params=%s)...",
             hw.recommended_ocr_provider,
             params,
         )
-        try:
-            self._rapidocr = RapidOCR(params=params, **init_kwargs) if params else RapidOCR(**init_kwargs)
-        except TypeError:
-            try:
-                self._rapidocr = RapidOCR(**init_kwargs)
-            except TypeError:
-                self._rapidocr = RapidOCR()
+        engine = RapidOCR(**init_kwargs, **params)
+        providers = _rapidocr_session_providers(engine)
+        logger.info("RapidOCR actual session providers: %s", providers)
+        cuda_active = len(providers) == 3 and all(
+            values and values[0] == "CUDAExecutionProvider" for values in providers.values()
+        )
+        if os.environ.get("SUBMAGIC_REQUIRE_OCR_CUDA", "").lower() in ("1", "true", "yes") and not cuda_active:
+            raise RuntimeError(
+                "RapidOCR CUDA is required but an OCR session fell back to CPU. "
+                f"Actual providers: {providers}. Check onnxruntime-gpu and CUDA/cuDNN libraries; "
+                "see /tmp/submagic_backend.log on Colab."
+            )
+        if hw.recommended_ocr_provider == "CUDAExecutionProvider" and not cuda_active:
+            logger.warning("RapidOCR CUDA was requested but is not active for every model: %s", providers)
+        self._rapidocr = engine
 
         apply_rapidocr_params(
             self._rapidocr,

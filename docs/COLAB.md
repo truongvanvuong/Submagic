@@ -1,0 +1,49 @@
+# Chạy Submagic chủ yếu trên Google Colab
+
+## Những thay đổi
+
+- RapidOCR bật CUDA riêng cho detector, classifier và recognizer bằng đúng API `rapidocr_onnxruntime`.
+- Notebook kiểm tra provider của **session thật** qua `/api/health`. Nếu bất kỳ mô hình OCR nào chuyển về CPU, Colab báo lỗi khởi động thay vì tiếp tục chạy chậm.
+- Code, video upload, SQLite, ảnh crop, model và file xuất chạy tại `/content/submagic-runtime`. Google Drive dùng để khôi phục và sao lưu.
+- Luồng sao lưu riêng chạy mỗi 60 giây, chỉ chép các file mới/thay đổi. SQLite dùng online backup, bao gồm dữ liệu đã commit trong WAL; không chép trực tiếp file database đang mở.
+- Đường dẫn video và file xuất trong **bản database sao lưu** được đổi về Drive; lúc khôi phục được đổi sang workspace mới. Database đang chạy giữ đường dẫn cục bộ.
+- Pin RapidOCR `1.4.4`, ONNX Runtime GPU `1.23.2`, PyTorch `2.8.0`, torchvision `0.23.0` và OpenCV headless `4.11.0.86` trong môi trường Colab Python 3.11. Bỏ các bản CPU ONNX và GUI OpenCV bị kéo vào gián tiếp để tránh hai distribution ghi chung một module. Các thư viện CUDA/cuDNN được cài cùng ONNX Runtime và nạp trước khi tạo session. [Hướng dẫn ONNX Runtime](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
+
+## Cách sử dụng
+
+1. Đưa notebook và toàn bộ mã đi kèm lên repo GitHub mà `GIT_REPO` trỏ tới. Riêng notebook mới không đủ: repo cũng cần `scripts/colab_runtime.py`, `backend/app/main.py` và `backend/app/services/ocr_engines.py` mới.
+2. Mở `Submagic_Colab_T4.ipynb` mới trên Colab, chọn **Runtime → Change runtime type → T4 GPU**.
+3. Chạy **Bước 1**. `PROJECT_DIR` vẫn là thư mục lưu bền vững trên Drive như trước. Dữ liệu dự án cũ trong `backend/data` được khôi phục tự động.
+4. Chờ dòng `OCR thực sự bật CUDA`. Cả `text_det`, `text_cls`, `text_rec` phải có `CUDAExecutionProvider` đứng đầu. Sau đó mở link web.
+5. Upload video bằng ứng dụng, chọn ngôn ngữ **Tiếng Trung** và engine **Tự động** hoặc **RapidOCR**.
+6. Khi kết thúc, chạy **Bước 3: Dừng & Sao lưu** trước khi ngắt runtime. **Bước 2: Sao lưu ngay** lưu dữ liệu mà vẫn để server chạy.
+
+Chạy lại Bước 1 trong cùng VM giữ dữ liệu cục bộ mới nhất, sao lưu trước khi khởi động lại server và không khôi phục đè bản Drive cũ lên công việc mới. Một thư mục Drive chỉ nên có một phiên Colab đang ghi dữ liệu.
+
+Video đã nằm trong `PROJECT_DIR/backend/data/projects` cũng được chuyển sang ổ cục bộ. Video tạo dự án bằng đường dẫn bên ngoài thư mục dữ liệu vẫn dùng vị trí gốc; nên upload qua ứng dụng để đưa video đó vào workspace.
+
+## Giữ chất lượng và tương thích local
+
+Không thay đổi FPS mặc định trên giao diện, crop đầu vào, mô hình PP-OCRv5 khi có sẵn, ngưỡng độ tin cậy, biểu quyết nhiều frame, phục hồi chữ bị cắt, chống gộp nhầm câu hoặc căn thời gian PTS. Không thêm FP16 hay lượng tử hóa mô hình.
+
+Chạy local vẫn dùng cấu hình CPU/GPU được phát hiện và giới hạn số luồng hiện có. `SUBMAGIC_REQUIRE_OCR_CUDA=1` chỉ được bật bởi notebook; local không cần GPU để khởi động. Nếu muốn hạ số luồng khi chạy local, có thể đặt `SUBMAGIC_OCR_THREADS=2` và `SUBMAGIC_FFMPEG_THREADS=2` trước khi khởi động. Việc này không đổi tham số chất lượng nhưng có thể tăng thời gian xử lý.
+
+## Sao lưu và xử lý lỗi
+
+Ổ `/content` bị xóa khi VM Colab kết thúc. Tự động sao lưu chạy định kỳ, không bảo đảm khoảng mất dữ liệu tối đa đúng 60 giây vì còn thời gian chép file và tình trạng kết nối Drive. Nếu Drive lỗi, notebook in `Drive backup FAILED`, giữ dữ liệu cục bộ và thử lại ở chu kỳ sau. Có thể chạy Bước 2 thủ công khi Drive hoạt động trở lại.
+
+Sao lưu không tự xóa file cũ trên Drive. Xóa một dự án khỏi ứng dụng xóa bản đang chạy; bản sao file cũ có thể vẫn chiếm dung lượng Drive, nhưng database sao lưu phản ánh danh sách dự án hiện tại. Model và video không đổi không được chép lại ở mỗi chu kỳ.
+
+Nếu khởi động lỗi CUDA, đọc `/tmp/submagic_backend.log`. Dòng `GPU sẵn sàng: Tesla T4` chỉ kiểm tra phần cứng; dòng `RapidOCR actual session providers` và trường `ocr_providers` mới kiểm tra cấu hình session OCR. Thử chạy lại Bước 1; fingerprint thư viện bảo đảm venv của notebook cũ được cập nhật một lần.
+
+## Kiểm chứng
+
+Chạy kiểm thử trong môi trường backend đã cài đủ phụ thuộc:
+
+```bash
+python -m pytest backend/tests/test_ocr_runtime.py backend/tests/test_colab_runtime.py -q
+```
+
+Các kiểm thử kiểm tra cấu hình qua parser thật của RapidOCR, phát hiện CPU fallback, đọc provider của cả ba mô hình, khôi phục đường dẫn, sao lưu WAL, chạy lại notebook và phục hồi sau lỗi Drive. Có thêm kiểm thử ONNX CPU thật so sánh đầu ra chữ Trung với cách khởi tạo cũ; bài này bỏ qua nếu thiếu model/font tùy chọn.
+
+Để đo hiệu quả trên T4, dùng lại cùng video 4 phút, ROI, FPS và tùy chọn lưu crop của lần chạy trước. Ghi thời gian ở thông báo `Hoàn tất Hardsub OCR`, số câu phụ đề và so sánh SRT với bản local. Thời gian cài môi trường, tải model và build giao diện được tách khỏi thời gian OCR. Không có số liệu tăng tốc T4 cho đến khi chạy lại video trên Colab.
