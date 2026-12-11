@@ -11,7 +11,7 @@
 
 ## Cách sử dụng
 
-1. Đưa notebook và toàn bộ mã đi kèm lên repo GitHub mà `GIT_REPO` trỏ tới. Riêng notebook mới không đủ: repo cũng cần `scripts/colab_runtime.py`, `backend/app/main.py` và `backend/app/services/ocr_engines.py` mới.
+1. Đưa notebook và **toàn bộ thay đổi mã** lên repo GitHub mà `GIT_REPO` trỏ tới. Riêng notebook mới không đủ: cần cả `scripts/colab_runtime.py`, `scripts/check_stt_runtime.py`, `backend/app/services/whisper_cache.py` cùng các thay đổi backend/frontend đi kèm.
 2. Mở `Submagic_Colab_T4.ipynb` mới trên Colab, chọn **Runtime → Change runtime type → T4 GPU**.
 3. Chạy **Bước 1**. `PROJECT_DIR` vẫn là thư mục lưu bền vững trên Drive như trước. Dữ liệu dự án cũ trong `backend/data` được khôi phục tự động.
 4. Chờ dòng `OCR thực sự bật CUDA`. Cả `text_det`, `text_cls`, `text_rec` phải có `CUDAExecutionProvider` đứng đầu. Sau đó mở link web.
@@ -47,6 +47,31 @@ npm run test:video
 
 Có thể đặt `SUBMAGIC_TEST_VIDEO` thành đường dẫn video mẫu H.264 MP4 dài 12 giây, kích thước 640×360 để bỏ qua bước tạo fixture bằng FFmpeg. `PLAYWRIGHT_BROWSER_PATH` cho phép dùng Chromium/Edge có sẵn. Các bài kiểm thử chặn đường tải video từ máy chủ, kiểm tra phát từ tệp gốc, mở lại dự án, giữ vị trí tua, từ chối tệp sai dung lượng và giải phóng object URL cũ.
 
+## Whisper/STT trên T4
+
+Notebook pin Faster-Whisper `1.2.1`, CTranslate2 `4.8.4` và cài cuBLAS CUDA 12, cuDNN 9. `LD_LIBRARY_PATH` được thiết lập trong môi trường **trước khi khởi động Python backend**, bao gồm cả thư viện con cuDNN mà Whisper nạp khi suy luận. Bước 1 kiểm tra thư viện và khả năng FP16 của CTranslate2 trước khi mở server.
+
+Một lỗi đã gặp trên Colab là `Unsupported model binary version ... v774843950`: `model.bin` chỉ có 79 byte, chứa `../../blobs/...` thay vì weights. Backend tự nhận diện đúng dạng liên kết cache bị biến thành file văn bản, tìm weights còn sẵn hoặc tải lại riêng `model.bin` ở cùng revision. Bản liên kết lỗi được giữ lại để chẩn đoán. Cache model hợp lệ trên local không bị ghi lại; tham số nhận dạng và chia phụ đề giữ nguyên.
+
+Khi chọn model có cache hỏng, lần chạy đầu có thể cần tải lại weights; các lần sau dùng cache đã sửa. Sao lưu Drive chép nội dung weights của symlink, và lần khôi phục sau dùng file nhị phân đầy đủ.
+
+REST và WebSocket trên Colab cùng dùng tên miền HTTPS của tunnel (`wss://.../api/jobs/ws/...`), nên giao diện nhận tiến độ và thông báo lỗi backend. Khi kết nối lại, giao diện nhận thông báo gần nhất còn trong bộ nhớ server; thông báo này không tồn tại qua lần khởi động lại backend.
+
+Để kiểm tra suy luận thật trên T4 mà không dùng video cá nhân, chạy ô Python sau **sau Bước 1** trong notebook mới (đổi `tiny` nếu muốn kiểm tra model khác):
+
+```python
+subprocess.run(
+    [str(venv_py), str(proj_path / "scripts/check_stt_runtime.py"),
+     "--model", "tiny", "--cache-dir", str(runtime_data / "models/whisper"),
+     "--repair-cache"],
+    cwd=str(proj_path / "backend"), env=env, check=True,
+)
+```
+
+`"device": "cuda"`, `"compute_type": "float16"`, `"inference": "passed"` xác nhận đã chạy bộ sinh kết quả Whisper trên GPU, không chỉ kiểm tra `nvidia-smi`. Lệnh có thể tải model được chọn nếu chưa có. Chạy local có thể kiểm tra bằng `python scripts/check_stt_runtime.py --device cpu --model tiny --cache-dir backend/data/models/whisper --offline`.
+
+Nếu cần đọc log Colab, tạo một **ô mã trên Colab** và chạy `!tail -n 100 /tmp/submagic_backend.log`. Dấu `!` là cú pháp notebook; terminal Bash/WSL dùng `tail` không có dấu `!`, và không đọc được log của máy Colab từ máy local.
+
 ## Sao lưu và xử lý lỗi
 
 Ổ `/content` bị xóa khi VM Colab kết thúc. Tự động sao lưu chạy định kỳ, không bảo đảm khoảng mất dữ liệu tối đa đúng 60 giây vì còn thời gian chép file và tình trạng kết nối Drive. Nếu Drive lỗi, notebook in `Drive backup FAILED`, giữ dữ liệu cục bộ và thử lại ở chu kỳ sau. Có thể chạy Bước 2 thủ công khi Drive hoạt động trở lại.
@@ -60,7 +85,7 @@ Nếu khởi động lỗi CUDA, đọc `/tmp/submagic_backend.log`. Dòng `GPU 
 Chạy kiểm thử trong môi trường backend đã cài đủ phụ thuộc:
 
 ```bash
-python -m pytest backend/tests/test_ocr_runtime.py backend/tests/test_colab_runtime.py -q
+python -m pytest backend/tests/test_ocr_runtime.py backend/tests/test_colab_runtime.py backend/tests/test_stt_colab_runtime.py backend/tests/test_whisper_cache_repair.py -q
 ```
 
 Các kiểm thử kiểm tra cấu hình qua parser thật của RapidOCR, phát hiện CPU fallback, đọc provider của cả ba mô hình, khôi phục đường dẫn, sao lưu WAL, chạy lại notebook và phục hồi sau lỗi Drive. Có thêm kiểm thử ONNX CPU thật so sánh đầu ra chữ Trung với cách khởi tạo cũ; bài này bỏ qua nếu thiếu model/font tùy chọn.

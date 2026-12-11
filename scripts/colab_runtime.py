@@ -28,6 +28,30 @@ _PATH_COLUMNS = {
 }
 
 
+def cuda_library_path(site_packages: Path, inherited: str = "") -> str:
+    """O(n) scan + Set dedup; prefer the backend venv's CUDA 12/cuDNN over system copies.
+
+    Set this in the child environment BEFORE starting Python: CTranslate2 loads
+    cuDNN components lazily, so preloading only ONNX's main libraries is insufficient.
+    """
+    site = Path(site_packages)
+    candidates = [site / "nvidia/cublas/lib", site / "nvidia/cudnn/lib"]
+    candidates.extend((site / "nvidia").glob("*/lib"))
+    candidates.append(site / "torch/lib")
+    paths: list[str] = []
+    seen: set[str] = set()
+    for directory in candidates:
+        value = str(directory)
+        if directory.is_dir() and value not in seen:
+            paths.append(value)
+            seen.add(value)
+    for value in inherited.split(os.pathsep):
+        if value and value not in seen:
+            paths.append(value)
+            seen.add(value)
+    return os.pathsep.join(paths)
+
+
 def _files(root: Path):
     """Linear scan, streaming paths; do not enumerate .git, venvs or node_modules."""
     for folder in _DATA_FOLDERS:

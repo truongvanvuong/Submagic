@@ -32,6 +32,7 @@ from app.schemas import (
 )
 from app.services.ffmpeg_service import extract_audio_for_stt, probe_video, resolve_media_path
 from app.services.hardware import resolve_stt_device_and_compute
+from app.services.whisper_cache import WhisperCacheRepairError, repair_whisper_cache
 from app.utils.subtitle_formatter import format_subtitles
 
 logger = logging.getLogger(__name__)
@@ -165,6 +166,20 @@ class WhisperModelCache:
                     local_files_only=True,
                 )
             except Exception as cache_err:
+                # Drive/Windows can restore HF symlinks as tiny text files. An
+                # ordinary download or CPU retry keeps reading those same bytes.
+                error_text = str(cache_err).lower()
+                if ("model binary version" in error_text or "model.bin" in error_text) and repair_whisper_cache(m_size, download_root):
+                    return WhisperModel(
+                        m_size, device=dev, compute_type=comp,
+                        download_root=download_root, local_files_only=True,
+                    )
+                # CUDA initialization errors do not mean cached weights are missing.
+                # Avoid retrying Hugging Face before the existing CPU fallback can run.
+                if dev == "cuda" and any(marker in error_text for marker in (
+                    "cuda", "cublas", "cudnn", "out of memory", "float16 compute type",
+                )):
+                    raise
                 # 2. If not found locally, download from HuggingFace
                 logger.info(
                     "Model '%s' not cached locally (%s). Downloading from HuggingFace...",
@@ -190,6 +205,8 @@ class WhisperModelCache:
             self._loaded_key = target_key
             return self._model, device, compute_type
         except Exception as exc:
+            if isinstance(exc, WhisperCacheRepairError):
+                raise  # CPU cannot fix a failed weight download; avoid repeating it.
             if device == "cuda":
                 logger.warning(
                     "CUDA initialization failed (%s). Falling back to CPU with int8.",

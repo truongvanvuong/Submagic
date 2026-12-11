@@ -310,6 +310,10 @@ export const App: React.FC = () => {
 
     client.on('job_status', (event: any) => {
       if (event.status) setJobStatus(event.status);
+      if (event.message) {
+        setJobStatusText(event.message);
+        if (event.status === 'failed') appendLog(event.message, 'error');
+      }
       if (event.progress !== undefined && event.progress !== null) {
         setJobProgress(event.progress);
       }

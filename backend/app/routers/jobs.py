@@ -40,6 +40,7 @@ class JobStreamManager:
         self._connections: dict[str, set[WebSocket]] = defaultdict(set)
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        self._last_messages: dict[str, str] = {}
 
     async def connect(self, project_id: str, websocket: WebSocket) -> None:
         await websocket.accept()
@@ -51,6 +52,11 @@ class JobStreamManager:
             self._connections.pop(project_id, None)
 
     async def broadcast(self, event: WebSocketEvent) -> None:
+        # Keep only the latest status text per project, including when nobody is connected.
+        if event.event == "job_started":
+            self._last_messages.pop(event.project_id, None)
+        if event.message:
+            self._last_messages[event.project_id] = event.message
         targets = list(self._connections.get(event.project_id, set()))
         if not targets:
             return
@@ -108,6 +114,7 @@ async def project_job_websocket(websocket: WebSocket, project_id: str) -> None:
                     "status": project.status,
                     "progress": project.progress,
                     "segment_count": len(project.segments or []),
+                    "message": stream_manager._last_messages.get(project_id),
                 }
             )
 

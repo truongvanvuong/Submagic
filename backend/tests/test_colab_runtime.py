@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import sqlite3
+import os
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,24 @@ SPEC = importlib.util.spec_from_file_location(
 )
 runtime = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runtime)
+
+
+def test_cuda_library_path_uses_the_backend_venv_and_preserves_existing_paths(tmp_path):
+    site = tmp_path / "venv/lib/python3.11/site-packages"
+    (site / "nvidia/cublas/lib").mkdir(parents=True)
+    (site / "nvidia/cudnn/lib").mkdir(parents=True)
+    (site / "torch/lib").mkdir(parents=True)
+    inherited = os.pathsep.join([str(site / "nvidia/cublas/lib"), "/usr/local/cuda/lib64"])
+    paths = runtime.cuda_library_path(site, inherited).split(os.pathsep)
+    assert paths.count(str(site / "nvidia/cublas/lib")) == 1
+    assert str(site / "nvidia/cudnn/lib") in paths
+    assert str(site / "torch/lib") in paths
+    assert paths.index(str(site / "nvidia/cudnn/lib")) < paths.index("/usr/local/cuda/lib64")
+
+
+def test_cuda_library_path_does_not_add_missing_directories_or_empty_cwd(tmp_path):
+    inherited = os.pathsep + "/existing" + os.pathsep * 2
+    assert runtime.cuda_library_path(tmp_path / "empty", inherited) == "/existing"
 
 
 @pytest.fixture

@@ -42,7 +42,13 @@ export const API_BASE_URL =
 export const WS_BASE_URL =
   import.meta.env.VITE_WS_BASE_URL ||
   (typeof window !== 'undefined'
-    ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${defaultBackendHost}:8001`
+    ? (() => {
+        // REST and WebSocket must share the public origin/port when served through Colab's tunnel.
+        // In Vite dev, API_BASE_URL already points directly to the local backend on port 8001.
+        const backend = new URL(API_BASE_URL || window.location.origin, window.location.origin);
+        backend.protocol = backend.protocol === 'https:' ? 'wss:' : 'ws:';
+        return backend.href.replace(/\/$/, '');
+      })()
     : 'ws://127.0.0.1:8001');
 
 /**
