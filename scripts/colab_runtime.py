@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import time
@@ -26,6 +28,89 @@ _PATH_COLUMNS = {
     "projects": ("video_path",),
     "extraction_history": ("video_path", "export_srt_path", "export_vtt_path"),
 }
+_TUNNEL_URL = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com\b")
+
+
+def _stop_tunnel(process) -> None:
+    if process is not None and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def start_cloudflare_tunnel(binary: Path, port: int, *, previous=None, state=None,
+                           log_path: Path = Path("/tmp/cloudflared.log"), wait_seconds: float = 60) -> dict:
+    """Create at most ONE Quick Tunnel, reusing a live one on the same port.
+
+    O(n) streaming linear scan of n new log bytes; a bounded string buffer and
+    fixed-size state dict use O(1) space. A 429 gets bounded exponential backoff
+    (60..600 seconds), never a tight retry loop or a different-protocol retry.
+    """
+    if state is None:
+        state = {}
+    target = f"http://127.0.0.1:{port}"
+    process = previous
+    reuse = process is not None and process.poll() is None
+    if reuse and target not in process.args:
+        _stop_tunnel(process)
+        reuse = False
+    if reuse and state.get("pid") == process.pid and state.get("url"):
+        return dict(process=process, url=state["url"], status="reused", detail="", retry_after=0)
+    remaining = max(0, int(state.get("retry_at", 0) - time.time() + 0.999))
+    if not reuse and remaining:
+        return dict(process=previous, url=None, status="cooldown", detail="", retry_after=remaining)
+
+    log_path = Path(log_path)
+    if not reuse:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with log_path.open("w", encoding="utf-8") as output:
+                process = subprocess.Popen(
+                    [str(binary), "tunnel", "--url", target, "--no-autoupdate"],
+                    stdout=output, stderr=subprocess.STDOUT,
+                )
+        except OSError as exc:
+            return dict(process=None, url=None, status="error", detail=str(exc), retry_after=0)
+        state.update(pid=process.pid, port=port, url=None)
+
+    deadline = time.monotonic() + wait_seconds
+    recent = ""
+    try:
+        with log_path.open("r", encoding="utf-8", errors="replace") as reader:
+            while True:
+                chunk = reader.read(64 * 1024)
+                recent = recent + chunk
+                # Provisioning 429 is different from an app's HTTP 429 under load.
+                if re.search(r"quick tunnel provisioning failed with status\s+429\b", recent, re.I):
+                    _stop_tunnel(process)
+                    failures = min(int(state.get("rate_limit_failures", 0)) + 1, 5)
+                    delay = min(60 * 2 ** (failures - 1), 600)
+                    state.update(retry_at=time.time() + delay, rate_limit_failures=failures, url=None)
+                    return dict(process=process, url=None, status="rate_limited", detail=recent[-1500:], retry_after=delay)
+                code = process.poll()
+                if code is not None:
+                    # Drain any final message written between read() and process exit.
+                    recent = (recent + reader.read(8192))[-8192:]
+                    if re.search(r"quick tunnel provisioning failed with status\s+429\b", recent, re.I):
+                        # Re-enter once to classify the final 429 and set backoff.
+                        continue
+                    return dict(process=process, url=None, status="exited", detail=recent[-1500:], retry_after=0)
+                match = _TUNNEL_URL.search(recent)
+                if match:
+                    url = match.group(0)
+                    state.update(pid=process.pid, port=port, url=url, retry_at=0, rate_limit_failures=0)
+                    return dict(process=process, url=url, status="reused" if reuse else "ready", detail="", retry_after=0)
+                recent = recent[-8192:]
+                if time.monotonic() >= deadline:
+                    _stop_tunnel(process)
+                    return dict(process=process, url=None, status="timeout", detail=recent[-1500:], retry_after=0)
+                time.sleep(1)
+    except BaseException:
+        _stop_tunnel(process)
+        raise
 
 
 def configure_gemini_secret(environment: dict[str, str], userdata) -> str:

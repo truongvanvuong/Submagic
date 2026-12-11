@@ -22,6 +22,18 @@ Chạy lại Bước 1 trong cùng VM giữ dữ liệu cục bộ mới nhất,
 
 Video đã nằm trong `PROJECT_DIR/backend/data/projects` cũng được chuyển sang ổ cục bộ. Video tạo dự án bằng đường dẫn bên ngoài thư mục dữ liệu vẫn dùng vị trí gốc; nên upload qua ứng dụng để đưa video đó vào workspace.
 
+## Không thấy link mở ứng dụng
+
+Nếu chỉ hiện link `*.colab.dev`, hãy thử mở link đó bằng tài khoản Google đang chạy notebook. Đây cũng là link vào ứng dụng qua proxy của Colab. Link công khai `*.trycloudflare.com` do Cloudflare cấp riêng.
+
+Log `quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed` nghĩa là Cloudflare từ chối yêu cầu tạo Quick Tunnel. Backend và GPU có thể đã sẵn sàng dù chưa có link công khai. Không nhầm lỗi cấp tunnel này với giới hạn số request của ứng dụng khi tunnel đã chạy.
+
+Notebook mới nhận diện lỗi 429 ngay, báo nguyên nhân và giữ server/sao lưu hoạt động. Ô **🔗 Tạo lại link ứng dụng** chỉ kiểm tra hoặc tạo lại tunnel, không khởi động lại backend, model hay dữ liệu. Sau 429, notebook yêu cầu chờ tối thiểu 60 giây; nếu tiếp tục bị giới hạn thì tăng thời gian chờ lên tối đa 10 phút. Hết thời gian chờ không bảo đảm Cloudflare đã bỏ giới hạn. Không chạy lại liên tục Bước 1 để xin link mới.
+
+Khi chạy lại Bước 1 trong cùng kernel, tunnel còn sống và dùng cùng port được giữ lại, giúp tiếp tục dùng link cũ. Nếu tunnel thực sự chết hoặc đổi port, notebook mới tạo tunnel khác. **Bước 3: Dừng & Sao lưu** vẫn đóng tunnel khi kết thúc phiên.
+
+Nếu cần chẩn đoán, chạy `!tail -n 60 /tmp/cloudflared.log` trong một ô mã Colab. Nhật ký backend `/tmp/submagic_backend.log` và nhật ký tunnel là hai tệp riêng. [Tài liệu Quick Tunnels của Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+
 ## Giữ chất lượng và tương thích local
 
 Không thay đổi FPS mặc định trên giao diện, crop đầu vào, mô hình PP-OCRv5 khi có sẵn, ngưỡng độ tin cậy, biểu quyết nhiều frame, phục hồi chữ bị cắt, chống gộp nhầm câu hoặc căn thời gian PTS. Không thêm FP16 hay lượng tử hóa mô hình.
